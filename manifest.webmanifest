@@ -1,0 +1,19 @@
+{
+  "name": "اکسلِ خیاط‌ها — آموزش اکسل برای فشن",
+  "short_name": "اکسلِ فشن",
+  "description": "آموزش قدم‌به‌قدم اکسل برای طراحی و تولید لباس، با تمرین‌های تعاملی",
+  "lang": "fa",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f7f3ec",
+  "theme_color": "#261a30",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
