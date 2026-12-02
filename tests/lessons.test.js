@@ -40,5 +40,11 @@ for (const lv of LEVELS) {
     });
   }
 }
+// (hints are shown as plain text; every other field is HTML) stray "<" followed by a letter would be parsed as an HTML tag and swallow text
+const ALLOWED = new Set(['p', 'b', 'code', 'span', 'ul', 'ol', 'li', 'h3', 'br', 'small', 'i', 'bdi']);
+for (const lv of LEVELS) for (const l of lv.lessons) l.steps.forEach((s, i) => {
+  const scan = (k, str) => { if (typeof str !== 'string') return; const re = /<\/?([A-Za-z][A-Za-z0-9]*)/g; let m; while ((m = re.exec(str))) if (!ALLOWED.has(m[1].toLowerCase())) bad(l.id + ' step ' + (i + 1) + ' ' + k + ' has "<' + m[1] + '" (use &lt; in HTML fields)'); };
+  ['say', 'task', 'q', 'after', 'why', 'title'].forEach((k) => scan(k, s[k])); (s.opts || []).forEach((o, j) => scan('opt' + j, o));
+});
 console.log(errors ? errors + ' problem(s)' : 'lesson tests passed', '—', lessons, 'lessons,', steps, 'steps');
 process.exit(errors ? 1 : 0);

@@ -23,20 +23,27 @@
   /* ================= storage ================= */
   const KEY = 'xl-fashion-v1';
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
-  const defaults = () => ({ done: {}, xp: 0, streak: { last: '', count: 0, best: 0 }, daily: { date: today(), n: 0 }, goal: 1, mistakes: {}, cur: null, play: null, settings: { sound: true, haptic: true, big: false, notify: false, remind: '20:00' }, badges: {}, stepsDone: 0, notifs: [], lastRemind: '' });
+  const defaults = () => ({ done: {}, xp: 0, streak: { last: '', count: 0, best: 0 }, daily: { date: today(), n: 0 }, goal: 1, mistakes: {}, cur: null, play: null, settings: { sound: true, haptic: true, big: false, notify: false, remind: '20:00' }, badges: {}, stepsDone: 0, notifs: [], lastRemind: '', prog: {} });
   function load() {
-    try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.done) return Object.assign(defaults(), s, { settings: Object.assign(defaults().settings, s.settings) }); } catch (e) { /* ignore */ }
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY));
+      if (s && s.done) {
+        const r = Object.assign(defaults(), s, { settings: Object.assign(defaults().settings, s.settings) });
+        if (r.cur && (r.cur.snap || r.cur.i !== undefined)) { r.prog[r.cur.id] = r.cur; r.cur = { id: r.cur.id }; } // old single-slot format
+        return r;
+      }
+    } catch (e) { /* ignore */ }
     return defaults();
   }
   let S = load();
-  let saveT = 0, chipT = 0, chipAt = 0;
+  let saveT = 0, chipT = 0, chipAt = 0, storageWarned = false;
   function save(now) {
     clearTimeout(saveT); chip('saving');
     const w = () => {
       let ok = true;
       try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { ok = false; }
       const left = Math.max(0, 650 - (performance.now() - chipAt)); // keep the spinner visible long enough to notice
-      setTimeout(() => { if (ok) chip('saved'); else { chip('idle'); toast('ذخیره نشد؛ حافظه‌ی مرورگر پُره یا بسته‌ست', 'bad'); } }, left);
+      setTimeout(() => { if (ok) chip('saved'); else { chip('idle'); if (!storageWarned) { storageWarned = true; toast('ذخیره نشد؛ حافظه‌ی مرورگر پُره یا بسته‌ست (حالت خصوصی؟)', 'bad'); } } }, left);
     };
     if (now) w(); else saveT = setTimeout(w, 350);
   }
@@ -161,8 +168,10 @@
   const app = $('#app');
   let view = 'home';
   const TITLES = { home: 'اکسلِ خیاط‌ها', review: 'مرور و تمرین', cheat: 'برگه تقلب', me: 'پروفایل من', lesson: '', play: 'تمرین آزاد' };
+  function trapBack() { if (!(history.state && history.state.app)) { try { history.pushState({ app: 1 }, ''); } catch (e) { /* ignore */ } } }
   function go(v, opts) {
     opts = opts || {};
+    if ((v === 'lesson' || v === 'play') && view !== 'lesson' && view !== 'play') trapBack();
     if (view === 'lesson' && v !== 'lesson') leaveWorkspace();
     view = v;
     app.dataset.view = v === 'play' ? 'lesson' : v;
@@ -219,7 +228,7 @@
     const el = $('#viewHome'); const nl = nextLesson(); const goalN = S.daily.date === today() ? S.daily.n : 0;
     const pct = Math.min(1, goalN / S.goal); const doneCount = Object.keys(S.done).length;
     let html = '<div class="home-hero"><img class="hero-img" src="img/hero.webp" alt="" draggable="false"><div class="hero-text"><div class="hello">سلام، خوش اومدی</div><h1>اکسل رو برای طراحی و تولید لباس یاد بگیر</h1><p>درس‌های کوتاه و قدم‌به‌قدم با داده‌های واقعی کار فشن.</p>';
-    if (S.cur && byId(S.cur.id)) html += '<button class="btn big" data-resume>ادامه‌ی «' + esc(byId(S.cur.id).title) + '» ›</button>';
+    if (S.cur && byId(S.cur.id) && S.prog[S.cur.id]) html += '<button class="btn big" data-resume>ادامه‌ی «' + esc(byId(S.cur.id).title) + '» ›</button>';
     else if (nl) html += '<button class="btn big" data-open="' + nl.id + '">' + (doneCount ? 'درس بعدی' : 'شروع کنیم') + ': ' + esc(nl.title) + ' ›</button>';
     else html += '<div class="done-all">همه‌ی درس‌ها تموم شد. حالا برو سراغ تمرین آزاد.</div>';
     html += '</div><div class="goal"><svg viewBox="0 0 44 44" class="ring"><circle cx="22" cy="22" r="18" class="ring-bg"/><circle cx="22" cy="22" r="18" class="ring-fg" style="stroke-dasharray:' + (113.1 * pct) + ' 113.1"/></svg><div class="goal-n"><b>' + Math.min(goalN, S.goal) + '</b>/' + S.goal + '</div><small>هدف امروز</small></div></div>';
@@ -235,7 +244,7 @@
     });
     el.innerHTML = html;
     $$('[data-open]', el).forEach((b) => b.addEventListener('click', () => openLesson(b.dataset.open)));
-    const rb = $('[data-resume]', el); if (rb) rb.addEventListener('click', () => openLesson(S.cur.id, true));
+    const rb = $('[data-resume]', el); if (rb) rb.addEventListener('click', () => openLesson(S.cur.id));
     const ib = $('#btnInstall', el); if (ib) ib.addEventListener('click', async () => { const e = window.__installEvt; window.__installEvt = null; e.prompt(); await e.userChoice; renderHome(); });
   }
 
@@ -531,12 +540,16 @@
   }
   function buildSheet(lesson) { return E.Sheet.from(lesson.data); }
 
-  function openLesson(id, resume) {
+  function openLesson(id) {
     const lesson = byId(id); if (!lesson) return;
-    run = { lesson, i: 0, solved: false, hint: 0, mistakes: 0, quizOk: false, started: Date.now(), stepMistakes: 0, finished: false };
+    const p = S.prog && S.prog[id];
+    run = { lesson, i: 0, solved: false, hint: 0, mistakes: 0, stepMistakes: 0, finished: false, done: new Set(), visited: new Set() };
     const sheet = buildSheet(lesson);
-    if (resume && S.cur && S.cur.id === id) { run.i = Math.min(S.cur.i, lesson.steps.length - 1); if (S.cur.snap) sheet.restore(S.cur.snap); run.mistakes = S.cur.mistakes || 0; }
-    else S.cur = { id, i: 0, snap: null, mistakes: 0 };
+    if (p) {
+      run.i = Math.min(p.i, lesson.steps.length - 1); if (p.snap) sheet.restore(p.snap); run.mistakes = p.mistakes || 0;
+      (p.done || []).forEach((x) => run.done.add(x)); for (let k = 0; k <= run.i; k++) run.visited.add(k); // their data is already in the snapshot
+    }
+    S.cur = { id };
     go('lesson', { title: lesson.emoji + ' ' + lesson.title });
     newWorkspace('lesson', sheet, toolsFor(lesson));
     ws.lesson = lesson; renderStep(true);
@@ -544,7 +557,7 @@
   }
   function saveLessonProgress(now) {
     if (!run || run.finished || !ws || ws.mode !== 'lesson') return;
-    S.cur = { id: run.lesson.id, i: run.i, snap: ws.sheet.snapshot(), mistakes: run.mistakes }; save(now);
+    S.prog = S.prog || {}; S.prog[run.lesson.id] = { i: run.i, snap: ws.sheet.snapshot(), mistakes: run.mistakes, done: [...run.done] }; S.cur = { id: run.lesson.id }; save(now);
   }
   const step = () => run.lesson.steps[run.i];
 
@@ -557,9 +570,11 @@
     const st = step(); run.solved = false; run.hint = 0; run.stepMistakes = 0; run.answered = false;
     $('#stepDots').innerHTML = dotsHtml();
     ws.step = st; ws.armed = false; ws.openTool = st.tool || (ws.openTool && st.k === 'do' ? ws.openTool : null);
-    if (st.add) { applyAdd(st.add); }
-    if (st.reset) { ws.sheet.restore(buildSheet({ ...run.lesson.data, ...st.reset }).snapshot()); ws.undo = []; ws.redo = []; }
-    if (st.sel) { grid.select(st.sel.split(':')[0], st.sel.split(':')[1] || st.sel.split(':')[0]); } else if (first || st.add || st.reset) { grid.select('A1', 'A1', true); }
+    const firstVisit = !run.visited.has(run.i); run.visited.add(run.i);
+    ws.undo = []; ws.redo = []; // undo never crosses a step boundary, so it cannot remove data a step added
+    if (firstVisit && st.add) { applyAdd(st.add); }
+    if (firstVisit && st.reset) { ws.sheet.restore(buildSheet({ ...run.lesson.data, ...st.reset }).snapshot()); }
+    if (firstVisit && st.sel) { grid.select(st.sel.split(':')[0], st.sel.split(':')[1] || st.sel.split(':')[0]); } else if (first || (firstVisit && (st.add || st.reset))) { grid.select('A1', 'A1', true); }
     ws.sheet.invalidate(); grid.setSheet(ws.sheet); grid.select(grid.sel.c1 ? E.addr(grid.anchor.c, grid.anchor.r) : 'A1', E.addr(grid.sel.c2, grid.sel.r2), true);
     renderKeys(st.fns); renderToolbar(); renderExtras(); syncFbar();
     const body = $('#coachBody'); const foot = $('#coachFoot');
@@ -578,8 +593,14 @@
     $$('.opt', body).forEach((b) => b.addEventListener('click', () => answerQuiz(b)));
     renderFoot();
     const cb = $('#coach'); cb.scrollTop = 0; body.scrollTop = 0;
-    if (st.k === 'do') lessonCheck(true);
+    if (run.done.has(run.i) && st.k !== 'read') restoreSolvedUI(st); else if (st.k === 'do') lessonCheck(true);
     saveLessonProgress();
+  }
+  /** coming back to a step that was already solved: show it solved, no second XP */
+  function restoreSolvedUI(st) {
+    run.solved = true;
+    if (st.k === 'do') { setNextEnabled(true); const cb = $('#bCheck'); if (cb) cb.disabled = true; setFb('این قدم رو قبلاً درست انجام دادی.', 'ok'); }
+    else if (st.k === 'quiz') { run.answered = true; $$('.opt', $('#coachBody')).forEach((b, i) => { b.disabled = true; if (i === st.a) b.classList.add('right'); }); setNextEnabled(true); setFb(st.why || '', 'ok'); }
   }
   function applyAdd(add) {
     const sh = ws.sheet;
@@ -613,7 +634,7 @@
     const ok = res.every((r) => r.ok);
     if (ok) {
       if (silentInit) return;
-      run.solved = true; setNextEnabled(true); stepDone(run.stepMistakes === 0 && run.hint === 0 ? 10 : 5);
+      run.solved = true; run.done.add(run.i); setNextEnabled(true); stepDone(run.stepMistakes === 0 && run.hint === 0 ? 10 : 5);
       const ok2 = $('#bCheck'); if (ok2) ok2.disabled = true;
       setFb('<b>' + rnd(PRAISE) + '</b>' + (st.after ? ' ' + st.after : ''), 'ok'); beep('ok'); buzz(18); confetti(36); celebrate(rnd(CHEERS), rnd(CHEERS_SUB)); flyXp(run.stepMistakes === 0 && run.hint === 0 ? 10 : 5);
     } else if (explicit) {
@@ -625,20 +646,20 @@
   function stepDone(xp) { S.xp += xp; S.stepsDone++; renderTop(); save(); const c = $('#chipXp'); c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
   function showHint() {
     const st = step(); if (run.solved) return;
-    if (run.hint === 0) { run.hint = 1; setFb('💡 ' + (st.hint || 'یه بار دیگه به متن تمرین نگاه کن.') + (st.solution ? '<br><button class="btn sm ghost" id="bShow">جوابش رو نشونم بده</button>' : ''), 'hint'); const s = $('#bShow'); if (s) s.addEventListener('click', showSolution); }
+    if (run.hint === 0) { run.hint = 1; setFb('💡 ' + esc(st.hint || 'یه بار دیگه به متن تمرین نگاه کن.') + (st.solution ? '<br><button class="btn sm ghost" id="bShow">جوابش رو نشونم بده</button>' : ''), 'hint'); const s = $('#bShow'); if (s) s.addEventListener('click', showSolution); }
     else showSolution();
   }
   function showSolution() {
     const st = step(); if (!st.solution || run.solved) return;
     pushUndo(); run.hint = 2; run.mistakes++; C.applySolution(ws.sheet, st.solution, {}); ws.sheet.invalidate();
     if (st.solution.sel) grid.select(st.solution.sel); changed(); syncFbar();
-    run.solved = true; setNextEnabled(true); const cb = $('#bCheck'); if (cb) cb.disabled = true; stepDone(2);
+    run.solved = true; run.done.add(run.i); setNextEnabled(true); const cb = $('#bCheck'); if (cb) cb.disabled = true; stepDone(2);
     setFb('این جواب بود. نگاه کن و بفهم چرا، بعد بریم سراغ بعدی.' + (st.after ? '<br>' + st.after : ''), 'hint');
   }
   function answerQuiz(btn) {
     const st = step(); if (run.answered) return; const i = +btn.dataset.i;
     if (i === st.a) {
-      run.answered = true; run.solved = true; btn.classList.add('right'); $$('.opt', $('#coachBody')).forEach((b) => { b.disabled = true; });
+      run.answered = true; run.solved = true; run.done.add(run.i); btn.classList.add('right'); $$('.opt', $('#coachBody')).forEach((b) => { b.disabled = true; });
       setFb('<b>' + rnd(PRAISE) + '</b> ' + (st.why || ''), 'ok'); setNextEnabled(true); stepDone(run.stepMistakes ? 3 : 10); beep('ok'); buzz(18); confetti(24); celebrate(rnd(CHEERS), rnd(CHEERS_SUB)); flyXp(run.stepMistakes ? 3 : 10);
     } else {
       btn.classList.add('wrong'); btn.disabled = true; run.stepMistakes++; run.mistakes++; const k = stepKey(); S.mistakes[k] = (S.mistakes[k] || 0) + 1; save();
@@ -656,7 +677,7 @@
     const first = !prev; S.done[l.id] = { stars: Math.max(st, prev ? prev.stars : 0), at: today() };
     const bonus = first ? 30 : 8; S.xp += bonus;
     if (first) bumpDaily(); else if (S.daily.date !== today()) { S.daily = { date: today(), n: 0 }; }
-    S.cur = null; checkBadges(); save(true); renderTop();
+    if (S.prog) delete S.prog[l.id]; S.cur = null; checkBadges(); save(true); renderTop();
     const nl = nextLesson(); const lvDone = l.level.lessons.every((x) => lessonDone(x.id));
     beep('win'); buzz([30, 40, 30]); confetti(140);
     const goalDone = S.daily.n >= S.goal;
@@ -671,6 +692,7 @@
 
   /* ================= modal ================= */
   function showModal(html, onPick) {
+    trapBack();
     document.querySelectorAll('.cele').forEach((x) => x.remove()); const m = $('#modal'); m.hidden = false; m.innerHTML = '<div class="modal-box" role="dialog" aria-modal="true">' + html + '</div>';
     requestAnimationFrame(() => m.classList.add('on'));
     m.onclick = (e) => {
@@ -782,6 +804,10 @@
   if (S.daily.date !== today()) { S.daily = { date: today(), n: 0 }; }
   // streak expires if a whole day was skipped
   (function () { const t = today(); if (S.streak.last && S.streak.last !== t) { const y = new Date(); y.setDate(y.getDate() - 1); const ys = y.getFullYear() + '-' + String(y.getMonth() + 1).padStart(2, '0') + '-' + String(y.getDate()).padStart(2, '0'); if (S.streak.last !== ys) S.streak.count = 0; } })();
+  window.addEventListener('popstate', () => {
+    const m = $('#modal'); if (m && !m.hidden) { closeModal(); trapBack(); return; }
+    if (view === 'lesson' || view === 'play') go(view === 'play' ? 'me' : 'home');
+  });
   window.__app = { get S() { return S; }, openLesson, go, get ws() { return ws; }, grid, LESSONS, toast, busy, openNotifs, addNotif };
   $('#btnBell').addEventListener('click', openNotifs);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminder(); scheduleReminder(); renderBell(); } });

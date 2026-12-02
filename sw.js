@@ -1,5 +1,5 @@
 /* Service worker: app works offline after the first visit. Bump VERSION when files change. */
-const VERSION = 'v1.0.4';
+const VERSION = 'v1.0.5';
 const SHELL = `xl-fashion-shell-${VERSION}`;
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',

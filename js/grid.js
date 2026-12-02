@@ -32,6 +32,7 @@
 
     render() {
       const sh = this.sheet; if (!sh) return;
+      this._dim = sh.rows + 'x' + sh.cols;
       let html = '<div class="gin" dir="ltr"><table class="gt"><colgroup><col class="rhc">';
       for (let c = 1; c <= sh.cols; c++) html += '<col style="width:' + (sh.colW[E.numToCol(c)] || 96) + 'px">';
       html += '</colgroup><thead><tr><th class="corner" data-all="1"></th>';
@@ -59,6 +60,7 @@
 
     update() {
       const sh = this.sheet; if (!sh) return;
+      if (this._dim && this._dim !== sh.rows + 'x' + sh.cols) { this.render(); return; }
       sh.invalidate();
       const hidden = sh.hiddenRows();
       this.wrap.querySelectorAll('tr[data-r]').forEach((tr) => { tr.classList.toggle('hid', hidden.has(+tr.dataset.r)); });
@@ -155,18 +157,16 @@
     }
     onPointerDown(e) {
       if (e.target.id === 'fillH') {
-        this.fillDrag = { start: { ...this.sel }, target: null }; e.target.setPointerCapture(e.pointerId); e.preventDefault(); return;
+        this.fillDrag = { start: { ...this.sel }, target: null, x: e.clientX, y: e.clientY };
+        try { e.target.setPointerCapture(e.pointerId); } catch (x) { /* synthetic or already released */ }
+        e.preventDefault(); this.autoScroll(); return;
       }
       if (e.pointerType !== 'mouse') return;
       const a = this.cellOf(e); if (!a) return;
       this.mouseA = a; this.dragging = true; this.dragged = false;
     }
     onPointerMove(e) {
-      if (this.fillDrag) {
-        const el = document.elementFromPoint(e.clientX, e.clientY); const td = el && el.closest && el.closest('td[data-a]');
-        if (td) { this.fillDrag.target = td.dataset.a; this.previewFill(); }
-        return;
-      }
+      if (this.fillDrag) { this.fillDrag.x = e.clientX; this.fillDrag.y = e.clientY; this.fillTick(); return; }
       if (!this.dragging) return;
       const a = this.cellOf(e); if (!a || a === this.mouseA && !this.dragged) return;
       this.dragged = true; this.select(this.mouseA, a, true);
@@ -179,6 +179,24 @@
         return;
       }
       if (this.dragging) { this.dragging = false; if (this.dragged && this.h.onDragEnd) this.h.onDragEnd(this.selStr()); }
+    }
+    /** cell under the finger (clamped into the grid area) becomes the fill target */
+    fillTick() {
+      const fd = this.fillDrag; if (!fd) return; const r = this.wrap.getBoundingClientRect();
+      const x = Math.min(Math.max(fd.x, r.left + 54), r.right - 20), y = Math.min(Math.max(fd.y, r.top + 38), r.bottom - 22); // stay off the scrollbars
+      const td = (document.elementsFromPoint(x, y).find((el) => el.matches && el.matches('td[data-a]')));
+      if (td) { fd.target = td.dataset.a; this.previewFill(); }
+    }
+    /** while dragging the fill handle near an edge of the grid, scroll it so far-away rows can be reached */
+    autoScroll() {
+      const tick = () => {
+        const fd = this.fillDrag; if (!fd) return; const r = this.wrap.getBoundingClientRect(); const edge = 56; let dx = 0, dy = 0;
+        if (fd.y > r.bottom - edge) dy = Math.min(12, (fd.y - (r.bottom - edge)) / 5 + 3); else if (fd.y < r.top + 34 + edge) dy = -Math.min(12, (r.top + 34 + edge - fd.y) / 5 + 3);
+        if (fd.x > r.right - edge) dx = Math.min(12, (fd.x - (r.right - edge)) / 5 + 3); else if (fd.x < r.left + 46 + edge) dx = -Math.min(12, (r.left + 46 + edge - fd.x) / 5 + 3);
+        if (dx || dy) { this.wrap.scrollTop += dy; this.wrap.scrollLeft += dx; this.fillTick(); }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
     }
     previewFill() {
       const fd = this.fillDrag; const t = E.parseAddr(fd.target); const s = fd.start;
