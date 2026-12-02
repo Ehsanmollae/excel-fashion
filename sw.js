@@ -1,5 +1,5 @@
 /* Service worker: app works offline after the first visit. Bump VERSION when files change. */
-const VERSION = 'v1.0.2';
+const VERSION = 'v1.0.4';
 const SHELL = `xl-fashion-shell-${VERSION}`;
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
@@ -26,4 +26,12 @@ self.addEventListener('fetch', (e) => {
     if (r.ok) { const copy = r.clone(); caches.open(SHELL).then((c) => c.put(req, copy)); }
     return r;
   }).catch(() => caches.match('index.html'))));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    for (const c of list) if ('focus' in c) return c.focus();
+    return self.clients.openWindow('./');
+  }));
 });

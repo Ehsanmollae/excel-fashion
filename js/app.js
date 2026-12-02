@@ -23,16 +23,21 @@
   /* ================= storage ================= */
   const KEY = 'xl-fashion-v1';
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
-  const defaults = () => ({ done: {}, xp: 0, streak: { last: '', count: 0, best: 0 }, daily: { date: today(), n: 0 }, goal: 1, mistakes: {}, cur: null, play: null, settings: { sound: true, haptic: true, big: false }, badges: {}, stepsDone: 0 });
+  const defaults = () => ({ done: {}, xp: 0, streak: { last: '', count: 0, best: 0 }, daily: { date: today(), n: 0 }, goal: 1, mistakes: {}, cur: null, play: null, settings: { sound: true, haptic: true, big: false, notify: false, remind: '20:00' }, badges: {}, stepsDone: 0, notifs: [], lastRemind: '' });
   function load() {
     try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.done) return Object.assign(defaults(), s, { settings: Object.assign(defaults().settings, s.settings) }); } catch (e) { /* ignore */ }
     return defaults();
   }
   let S = load();
-  let saveT = 0;
+  let saveT = 0, chipT = 0, chipAt = 0;
   function save(now) {
-    clearTimeout(saveT);
-    const w = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ } };
+    clearTimeout(saveT); chip('saving');
+    const w = () => {
+      let ok = true;
+      try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { ok = false; }
+      const left = Math.max(0, 650 - (performance.now() - chipAt)); // keep the spinner visible long enough to notice
+      setTimeout(() => { if (ok) chip('saved'); else { chip('idle'); toast('ذخیره نشد؛ حافظه‌ی مرورگر پُره یا بسته‌ست', 'bad'); } }, left);
+    };
     if (now) w(); else saveT = setTimeout(w, 350);
   }
   window.addEventListener('pagehide', () => save(true));
@@ -40,9 +45,71 @@
 
   /* ================= feedback: toast, sound, confetti ================= */
   let toastT = 0;
-  function toast(msg, kind) {
-    const t = $('#toast'); t.textContent = msg; t.className = 'toast show ' + (kind || '');
-    clearTimeout(toastT); toastT = setTimeout(() => { t.className = 'toast ' + (kind || ''); }, 2300);
+  const TICK = '<svg class="tick" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5"/></svg>';
+  function toast(msg, kind, sticky) {
+    const t = $('#toast'); const ic = kind === 'busy' ? '<i class="spin"></i>' : kind === 'ok' ? TICK : kind === 'bad' ? '<b class="exc">!</b>' : '';
+    t.innerHTML = ic + '<span></span>'; t.lastChild.textContent = msg; t.className = 'toast show ' + (kind || '');
+    clearTimeout(toastT); if (!sticky) toastT = setTimeout(() => { t.className = 'toast ' + (kind || ''); }, kind === 'bad' ? 3600 : 2400);
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** short loading pill -> result pill. Keeps the spinner visible at least minMs so the user sees something happened. */
+  async function busy(label, work, doneMsg, minMs, btn) {
+    if (btn) btn.disabled = true;
+    toast(label, 'busy', true); const t0 = performance.now();
+    try {
+      const res = await work(); const left = (minMs || 700) - (performance.now() - t0); if (left > 0) await sleep(left);
+      toast(doneMsg || 'انجام شد', 'ok'); return res;
+    } catch (e) { toast('انجام نشد: ' + (e && e.message ? e.message : 'خطای نامشخص'), 'bad'); throw e; } finally { if (btn) btn.disabled = false; }
+  }
+  function chip(state) {
+    const c = $('#saveChip'); if (!c) return; clearTimeout(chipT);
+    if (state === 'saving') { c.className = 'savechip show saving'; c.innerHTML = '<i class="spin"></i><span>در حال ذخیره…</span>'; chipAt = performance.now(); }
+    else if (state === 'saved') { c.className = 'savechip show saved'; c.innerHTML = TICK + '<span>ذخیره شد</span>'; chipT = setTimeout(() => { c.className = 'savechip'; }, 1800); }
+    else c.className = 'savechip';
+  }
+
+  /* ---- notification centre + device notifications + daily reminder ---- */
+  const ago = (ts) => { const s = (Date.now() - ts) / 1000; if (s < 60) return 'همین الان'; if (s < 3600) return Math.floor(s / 60) + ' دقیقه پیش'; if (s < 86400) return Math.floor(s / 3600) + ' ساعت پیش'; if (s < 172800) return 'دیروز'; return Math.floor(s / 86400) + ' روز پیش'; };
+  function addNotif(text, icon, o) {
+    o = o || {}; (S.notifs = S.notifs || []).unshift({ t: text, i: icon || '🔔', ts: Date.now(), r: 0 }); S.notifs.length = Math.min(S.notifs.length, 30);
+    renderBell(); save(); if (o.system) sysNotify(text, o.tag);
+  }
+  function renderBell() { const d = $('#bellDot'); if (!d) return; const n = (S.notifs || []).filter((x) => !x.r).length; d.hidden = !n; d.textContent = n > 9 ? '9+' : String(n); }
+  function sysNotify(body, tag, force) {
+    if (!('Notification' in window) || Notification.permission !== 'granted' || !S.settings.notify) return;
+    if (document.visibilityState === 'visible' && !force) return; // the in-app popups already cover a visible app
+    const opt = { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', lang: 'fa', dir: 'rtl', tag: tag || 'xl' };
+    const fallback = () => { try { new Notification('اکسلِ خیاط‌ها', opt); } catch (e) { /* not allowed here */ } };
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) navigator.serviceWorker.getRegistration().then((r) => (r ? r.showNotification('اکسلِ خیاط‌ها', opt) : fallback())).catch(fallback); else fallback();
+  }
+  function openNotifs() {
+    const list = S.notifs || [];
+    const html = '<div class="nt-box"><h2>اعلان‌ها</h2>' + (list.length
+      ? '<div class="nt-list">' + list.map((n) => '<div class="nt' + (n.r ? '' : ' new') + '"><span class="nt-i">' + n.i + '</span><div><b>' + esc(n.t) + '</b><small>' + ago(n.ts) + '</small></div></div>').join('') + '</div>'
+      : '<p class="muted center">هنوز اعلانی نیست. وقتی درسی رو تموم کنی یا نشانی بگیری، اینجا می‌بینی.</p>') +
+      '<div class="fin-actions">' + (list.length ? '<button class="btn ghost" data-m="clear">پاک کردن همه</button>' : '') + '<button class="btn big" data-m="close">بستن</button></div></div>';
+    list.forEach((n) => { n.r = 1; }); renderBell(); save();
+    showModal(html, (v) => { if (v === 'clear') { S.notifs = []; save(); renderBell(); } return true; });
+  }
+  let remindT = 0;
+  const remindAt = () => { const [h, m] = String(S.settings.remind || '20:00').split(':').map(Number); const d = new Date(); d.setHours(h || 0, m || 0, 0, 0); return d; };
+  const goalDoneToday = () => S.daily.date === today() && S.daily.n >= S.goal;
+  function fireReminder() {
+    if (!S.settings.notify || S.lastRemind === today() || goalDoneToday()) return;
+    S.lastRemind = today();
+    const risk = S.streak.count > 0 && S.streak.last !== today();
+    const text = risk ? 'یه درس کوتاه بخون تا ' + S.streak.count + ' روز پشت‌سرهمت قطع نشه' : 'وقت تمرین امروزه؛ یه درس ۱۰ دقیقه‌ای مونده';
+    addNotif(text, '⏰', { system: true, tag: 'remind' });
+    if (document.visibilityState === 'visible') toast(text);
+  }
+  function checkReminder() { if (S.settings.notify && new Date() >= remindAt()) fireReminder(); }
+  function scheduleReminder() {
+    clearTimeout(remindT); if (!S.settings.notify) return;
+    const ms = remindAt() - new Date(); if (ms > 0 && ms < 2147483000) remindT = setTimeout(fireReminder, ms);
+  }
+  function exportXlsx(name, btn) {
+    return busy('در حال ساخت فایل اکسل…', () => Xlsx.download(ws.sheet, name), 'فایل اکسل ساخته شد؛ توی دانلودها پیداش کن', 900, btn)
+      .then(() => addNotif('فایل اکسل ساخته شد: ' + name, '📄')).catch(() => {});
   }
   let AC = null;
   function beep(type) {
@@ -108,6 +175,7 @@
     renderTop();
   }
   function renderTop() {
+    renderBell();
     $('#chipStreak b').textContent = S.streak.count; $('#chipXp b').textContent = S.xp;
     document.documentElement.classList.toggle('big', !!S.settings.big);
   }
@@ -143,7 +211,7 @@
   const pendingBadges = [];
   function flushBadges() { const b = pendingBadges.shift(); if (!b) return; toast(b.i + ' نشان تازه: ' + b.n, 'ok'); if (pendingBadges.length) setTimeout(flushBadges, 2600); }
   function checkBadges() {
-    BADGES.forEach((b) => { if (!S.badges[b.id] && b.t(S)) { S.badges[b.id] = today(); pendingBadges.push(b); } });
+    BADGES.forEach((b) => { if (!S.badges[b.id] && b.t(S)) { S.badges[b.id] = today(); pendingBadges.push(b); addNotif('نشان تازه: ' + b.n, b.i, { system: true, tag: 'badge-' + b.id }); } });
   }
 
   /* ================= HOME ================= */
@@ -554,7 +622,7 @@
       if (run.stepMistakes >= 2 && !run.hint) setFb('<b>' + rnd(NEAR) + '</b> ' + esc(bad.msg) + '<br><small>اگه گیر کردی دکمه 💡 راهنما رو بزن.</small>', 'bad');
     }
   }
-  function stepDone(xp) { S.xp += xp; S.stepsDone++; renderTop(); save(); const c = $('#chipXp'); c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop'); }
+  function stepDone(xp) { S.xp += xp; S.stepsDone++; renderTop(); save(); const c = $('#chipXp'); c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
   function showHint() {
     const st = step(); if (run.solved) return;
     if (run.hint === 0) { run.hint = 1; setFb('💡 ' + (st.hint || 'یه بار دیگه به متن تمرین نگاه کن.') + (st.solution ? '<br><button class="btn sm ghost" id="bShow">جوابش رو نشونم بده</button>' : ''), 'hint'); const s = $('#bShow'); if (s) s.addEventListener('click', showSolution); }
@@ -592,10 +660,13 @@
     const nl = nextLesson(); const lvDone = l.level.lessons.every((x) => lessonDone(x.id));
     beep('win'); buzz([30, 40, 30]); confetti(140);
     const goalDone = S.daily.n >= S.goal;
+    addNotif('درس «' + l.title + '» تموم شد ' + '★'.repeat(st), '✅');
+    if (lvDone) addNotif('مرحله‌ی «' + l.level.title + '» کامل شد', '🎊', { system: true, tag: 'level-' + l.level.id });
+    if (goalDone && first) addNotif('هدف امروزت انجام شد', '🔥', { system: true, tag: 'goal' });
     showModal('<div class="fin"><div class="fin-img"><img src="img/award.webp" alt="" draggable="false"></div><div class="fin-stars">' + [1, 2, 3].map((i) => '<span class="' + (i <= st ? 'on' : '') + '" style="--d:' + i * 0.18 + 's">★</span>').join('') + '</div><h2>' + (st === 3 ? 'بی‌نقص بود!' : 'درس تموم شد!') + '</h2><p>«' + esc(l.title) + '» رو یاد گرفتی. <b>+' + bonus + '</b> امتیاز' + (m ? ' · ' + m + ' اشتباه' : ' · بدون اشتباه') + '</p>' +
       (lvDone ? '<div class="note ok">🎊 کل مرحله‌ی «' + esc(l.level.title) + '» رو تموم کردی!</div>' : '') + (goalDone ? '<div class="note">🔥 هدف امروزت انجام شد.</div>' : '') +
       '<div class="fin-actions"><button class="btn big" data-m="next">' + (nl ? 'درس بعدی ›' : 'برگشت به مسیر') + '</button><button class="btn ghost" data-m="xlsx">⬇️ فایل اکسل این درس</button><button class="btn ghost" data-m="home">مسیر</button></div></div>',
-    (v) => { if (v === 'xlsx') { Xlsx.download(ws.sheet, 'excel-fashion-' + l.id + '.xlsx'); return false; } if (v === 'next' && nl) openLesson(nl.id); else go('home'); return true; });
+    (v) => { if (v === 'xlsx') { exportXlsx('excel-fashion-' + l.id + '.xlsx'); return false; } if (v === 'next' && nl) openLesson(nl.id); else go('home'); return true; });
   }
 
   /* ================= modal ================= */
@@ -623,10 +694,10 @@
     newWorkspace('play', sheet, ['fmt', 'fill', 'sum', 'sort', 'filter', 'cf', 'chart', 'pivot']);
     run = null; ws.step = null;
     $('#stepDots').innerHTML = ''; $('#coachFoot').innerHTML = '<button class="btn grow" id="pX">⬇️ دانلود فایل اکسل (.xlsx)</button>';
-    $('#pX').addEventListener('click', () => { Xlsx.download(ws.sheet, 'excel-fashion-playground.xlsx'); toast('فایل اکسل ساخته شد؛ فرمول‌ها زنده‌ان ✓', 'ok'); });
+    $('#pX').addEventListener('click', (e) => exportXlsx('excel-fashion-playground.xlsx', e.currentTarget));
     $('#coachBody').classList.remove('in'); void $('#coachBody').offsetWidth; $('#coachBody').classList.add('in');
     $('#coachBody').innerHTML = '<div class="say"><div class="mascot">' + MASCOT + '</div><div class="bubble"><h3>تمرین آزاد</h3><p>اینجا هر چی خواستی امتحان کن؛ هیچی خراب نمی‌شه و خودکار ذخیره می‌شه. یه جدول آماده انتخاب کن یا از صفر شروع کن.</p></div></div><div class="sets">' + Object.entries(PLAY_SETS).map(([k, v]) => '<button class="btn ghost" data-set="' + k + '">' + v.n + '</button>').join('') + '</div><div class="ideas"><b>ایده‌ها:</b><ul><li>ستون «جمع» رو با فرمول پر کن: <code>=C2*D2</code></li><li>جمع کل فروش: <code>=SUM(E2:E8)</code></li><li>فقط جمع «کت»‌ها: <code>=SUMIF(B2:B8,"کت",E2:E8)</code></li><li>نمودار بساز و رنگ شرطی بذار.</li></ul></div>';
-    $$('[data-set]', $('#coachBody')).forEach((b) => b.addEventListener('click', () => { showModal('<div class="fin"><h2>جدول عوض بشه؟</h2><p>کارهای فعلی توی تمرین آزاد پاک می‌شه.</p><div class="fin-actions"><button class="btn big" data-m="y">آره، عوض کن</button><button class="btn ghost" data-m="n">نه</button></div></div>', (v) => { if (v === 'y') openPlayground(b.dataset.set); return true; }); }));
+    $$('[data-set]', $('#coachBody')).forEach((b) => b.addEventListener('click', () => { showModal('<div class="fin"><h2>جدول عوض بشه؟</h2><p>کارهای فعلی توی تمرین آزاد پاک می‌شه.</p><div class="fin-actions"><button class="btn big" data-m="y">آره، عوض کن</button><button class="btn ghost" data-m="n">نه</button></div></div>', (v) => { if (v === 'y') busy('در حال آماده‌سازی جدول…', () => openPlayground(b.dataset.set), 'جدول آماده شد', 600).catch(() => {}); return true; }); }));
   }
 
   /* ================= REVIEW ================= */
@@ -680,18 +751,29 @@
       '<label class="row-set"><span>هدف روزانه</span><select id="sGoal">' + [1, 2, 3].map((n) => '<option value="' + n + '"' + (S.goal === n ? ' selected' : '') + '>' + n + ' درس</option>').join('') + '</select></label>' +
       '<label class="row-set"><span>صدا</span><input type="checkbox" id="sSound" ' + (S.settings.sound ? 'checked' : '') + '></label>' +
       '<label class="row-set"><span>لرزش (لمسی)</span><input type="checkbox" id="sHaptic" ' + (S.settings.haptic ? 'checked' : '') + '></label>' +
-      '<label class="row-set"><span>نوشته‌ها بزرگ‌تر</span><input type="checkbox" id="sBig" ' + (S.settings.big ? 'checked' : '') + '></label></div>' +
+      '<label class="row-set"><span>نوشته‌ها بزرگ‌تر</span><input type="checkbox" id="sBig" ' + (S.settings.big ? 'checked' : '') + '></label>' +
+      '<label class="row-set"><span>اعلان و یادآوری روزانه</span><input type="checkbox" id="sNotify" ' + (S.settings.notify && 'Notification' in window && Notification.permission === 'granted' ? 'checked' : '') + '></label>' +
+      '<label class="row-set"><span>ساعت یادآوری</span><input type="time" id="sRemind" value="' + (S.settings.remind || '20:00') + '"></label></div>' +
+      '<p class="muted small">یادآوری وقتی اپ باز یا توی پس‌زمینه‌ست یا موقع باز کردنش نشون داده می‌شه. اندروید بدون سرور به اپ کاملاً بسته اعلان نمی‌ده.</p>' +
       '<h3>پشتیبان</h3><p class="muted">پیشرفتت فقط روی همین تبلت ذخیره می‌شه. برای اطمینان گاهی پشتیبان بگیر.</p><div class="row-btns"><button class="btn ghost" id="bExp">⬇️ ذخیره پشتیبان</button><button class="btn ghost" id="bImp">⬆️ بازیابی پشتیبان</button><input type="file" id="fImp" accept="application/json,.json" hidden></div>' +
       '<h3>نصب روی تبلت</h3><p class="muted">توی کروم اندروید: منوی ⋮ ← «Add to Home screen» یا «Install app». بعدش مثل یه اپ باز می‌شه و بدون اینترنت هم کار می‌کنه.</p>' +
       '<h3>خطر</h3><button class="btn danger" id="bReset">پاک کردن همه‌ی پیشرفت</button></div>';
-    $('#sGoal').addEventListener('change', (e) => { S.goal = +e.target.value; save(); toast('هدف روزانه: ' + S.goal + ' درس'); });
+    $('#sGoal').addEventListener('change', (e) => { S.goal = +e.target.value; save(); toast('هدف روزانه ذخیره شد: ' + S.goal + ' درس', 'ok'); });
     $('#sSound').addEventListener('change', (e) => { S.settings.sound = e.target.checked; save(); if (e.target.checked) beep('ok'); });
     $('#sHaptic').addEventListener('change', (e) => { S.settings.haptic = e.target.checked; save(); buzz(30); });
     $('#sBig').addEventListener('change', (e) => { S.settings.big = e.target.checked; save(); renderTop(); });
-    $('#bExp').addEventListener('click', () => { const b = new Blob([JSON.stringify(S)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'excel-fashion-backup-' + today() + '.json'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); });
+    $('#bExp').addEventListener('click', (e) => busy('در حال ساخت فایل پشتیبان…', () => { const b = new Blob([JSON.stringify(S)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'excel-fashion-backup-' + today() + '.json'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }, 'پشتیبان ذخیره شد؛ توی دانلودها پیداش کن', 800, e.currentTarget).then(() => addNotif('فایل پشتیبان پیشرفتت ذخیره شد', '💾')).catch(() => {}));
     $('#bImp').addEventListener('click', () => $('#fImp').click());
-    $('#fImp').addEventListener('change', async (e) => { const f = e.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); if (!d || !d.done) throw 0; S = Object.assign(defaults(), d); save(true); renderTop(); renderMe(); toast('پشتیبان برگشت ✓', 'ok'); } catch (x) { toast('فایل پشتیبان درست نیست', 'bad'); } });
-    $('#bReset').addEventListener('click', () => showModal('<div class="fin"><h2>مطمئنی؟</h2><p>همه‌ی درس‌ها، امتیازها و نشان‌ها پاک می‌شن و برنمی‌گردن.</p><div class="fin-actions"><button class="btn danger" data-m="y">آره، پاک کن</button><button class="btn big" data-m="n">نه، بمونه</button></div></div>', (v) => { if (v === 'y') { S = defaults(); save(true); renderTop(); renderMe(); toast('همه‌چی از اول'); } return true; }));
+    $('#fImp').addEventListener('change', (e) => { const f = e.target.files[0]; if (!f) return; busy('در حال بازیابی پشتیبان…', async () => { let d; try { d = JSON.parse(await f.text()); } catch (x) { d = null; } if (!d || !d.done) throw new Error('فایل پشتیبان درست نیست'); S = Object.assign(defaults(), d, { settings: Object.assign(defaults().settings, d.settings) }); save(true); renderTop(); renderMe(); scheduleReminder(); }, 'پشتیبان برگشت', 900).then(() => addNotif('پشتیبان بازیابی شد', '♻️')).catch(() => {}); });
+    $('#bReset').addEventListener('click', () => showModal('<div class="fin"><h2>مطمئنی؟</h2><p>همه‌ی درس‌ها، امتیازها و نشان‌ها پاک می‌شن و برنمی‌گردن.</p><div class="fin-actions"><button class="btn danger" data-m="y">آره، پاک کن</button><button class="btn big" data-m="n">نه، بمونه</button></div></div>', (v) => { if (v === 'y') busy('در حال پاک کردن…', () => { S = defaults(); save(true); renderTop(); renderMe(); }, 'همه‌چی از اول شروع شد', 700).catch(() => {}); return true; }));
+    $('#sNotify').addEventListener('change', async (e) => {
+      if (!e.target.checked) { S.settings.notify = false; save(); clearTimeout(remindT); toast('اعلان‌ها خاموش شد'); return; }
+      if (!('Notification' in window)) { e.target.checked = false; toast('این مرورگر اعلان رو پشتیبانی نمی‌کنه', 'bad'); return; }
+      let p = Notification.permission; if (p === 'default') { try { p = await Notification.requestPermission(); } catch (x) { p = 'denied'; } }
+      if (p !== 'granted') { e.target.checked = false; toast('اجازه‌ی اعلان داده نشد؛ از قفل کنار آدرس مرورگر فعالش کن', 'bad'); return; }
+      S.settings.notify = true; save(); scheduleReminder(); toast('اعلان‌ها روشن شد', 'ok'); sysNotify('اعلان‌ها روشن شد؛ یادآوری روزانه ساعت ' + S.settings.remind, 'test', true);
+    });
+    $('#sRemind').addEventListener('change', (e) => { S.settings.remind = e.target.value || '20:00'; save(); scheduleReminder(); toast('ساعت یادآوری ذخیره شد: ' + S.settings.remind, 'ok'); });
   }
 
   /* ================= boot ================= */
@@ -700,6 +782,9 @@
   if (S.daily.date !== today()) { S.daily = { date: today(), n: 0 }; }
   // streak expires if a whole day was skipped
   (function () { const t = today(); if (S.streak.last && S.streak.last !== t) { const y = new Date(); y.setDate(y.getDate() - 1); const ys = y.getFullYear() + '-' + String(y.getMonth() + 1).padStart(2, '0') + '-' + String(y.getDate()).padStart(2, '0'); if (S.streak.last !== ys) S.streak.count = 0; } })();
-  window.__app = { get S() { return S; }, openLesson, go, get ws() { return ws; }, grid, LESSONS };
+  window.__app = { get S() { return S; }, openLesson, go, get ws() { return ws; }, grid, LESSONS, toast, busy, openNotifs, addNotif };
+  $('#btnBell').addEventListener('click', openNotifs);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminder(); scheduleReminder(); renderBell(); } });
   go('home');
+  checkReminder(); scheduleReminder();
 })();
